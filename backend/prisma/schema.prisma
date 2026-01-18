@@ -1,0 +1,375 @@
+// SHS Health Screening - Database Schema
+// ORM: Prisma with PostgreSQL (SQLite for development fallback)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USERS & AUTHENTICATION
+// ============================================
+
+enum UserRole {
+  CLIENT
+  STAFF
+  ADMIN
+}
+
+model User {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String
+  role              UserRole
+  isActive          Boolean  @default(true)
+  lastLogin         DateTime?
+  refreshToken      String?  @db.Text
+  refreshTokenExpiry DateTime?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // Relationships
+  clientProfile     ClientProfile?
+  staffProfile      StaffProfile?
+  notifications     Notification[]
+  
+  @@index([email])
+  @@index([role])
+}
+
+// ============================================
+// CLIENT PROFILES
+// ============================================
+
+model ClientProfile {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Personal Details
+  firstName         String
+  lastName          String
+  dateOfBirth       DateTime
+  gender            String
+  phone             String
+  
+  // Address
+  addressLine1      String
+  addressLine2      String?
+  city              String
+  state             String
+  zipCode           String
+  country           String   @default("USA")
+  
+  // Emergency Contact
+  emergencyName     String
+  emergencyPhone    String
+  emergencyRelation String
+  
+  // Medical History (JSON for flexibility)
+  medicalHistory    Json?    // Checkboxes: diabetes, hypertension, heart_disease, etc.
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+  
+  // Relationships
+  appointments      Appointment[]
+  questionnaires    Questionnaire[]
+  testResults       TestResult[]
+  
+  @@index([userId])
+}
+
+// ============================================
+// STAFF PROFILES
+// ============================================
+
+model StaffProfile {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  firstName         String
+  lastName          String
+  phone             String
+  specialization    String?
+  licenseNumber     String?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+  
+  // Relationships
+  appointments      Appointment[]
+  testResults       TestResult[]
+  interpretations   Interpretation[]
+  
+  @@index([userId])
+}
+
+// ============================================
+// SCREENING PACKAGES
+// ============================================
+
+enum PackageTier {
+  BASIC
+  STANDARD
+  PREMIUM
+  COMPREHENSIVE
+}
+
+model ScreeningPackage {
+  id                String      @id @default(uuid())
+  name              String
+  tier              PackageTier
+  description       String      @db.Text
+  price             Decimal     @db.Decimal(10, 2)
+  duration          Int         // minutes
+  
+  // Tests Included (JSON array)
+  testsIncluded     Json        // Array of test categories/names
+  
+  isActive          Boolean     @default(true)
+  
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  deletedAt         DateTime?
+  
+  // Relationships
+  appointments      Appointment[]
+  
+  @@index([tier])
+  @@index([isActive])
+}
+
+// ============================================
+// APPOINTMENTS
+// ============================================
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id                String            @id @default(uuid())
+  
+  clientId          String
+  client            ClientProfile     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  packageId         String
+  package           ScreeningPackage  @relation(fields: [packageId], references: [id])
+  
+  staffId           String?
+  staff             StaffProfile?     @relation(fields: [staffId], references: [id])
+  
+  scheduledDate     DateTime
+  scheduledTime     String            // HH:MM format
+  status            AppointmentStatus @default(SCHEDULED)
+  
+  notes             String?           @db.Text
+  
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  deletedAt         DateTime?
+  
+  @@index([clientId])
+  @@index([staffId])
+  @@index([scheduledDate])
+  @@index([status])
+}
+
+// ============================================
+// QUESTIONNAIRES
+// ============================================
+
+enum QuestionnaireStatus {
+  DRAFT
+  COMPLETED
+}
+
+model Questionnaire {
+  id                String               @id @default(uuid())
+  
+  clientId          String
+  client            ClientProfile        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  status            QuestionnaireStatus  @default(DRAFT)
+  
+  // Sections stored as JSON for flexibility
+  medicalHistory    Json?                // Detailed medical conditions, medications, surgeries
+  lifestyleAssessment Json?              // Exercise, diet, sleep, stress, alcohol, smoking
+  symptoms          Json?                // Current symptoms with severity and duration
+  familyHistory     Json?                // Family medical conditions
+  
+  completedAt       DateTime?
+  
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  deletedAt         DateTime?
+  
+  @@index([clientId])
+  @@index([status])
+}
+
+// ============================================
+// TEST RESULTS
+// ============================================
+
+model TestResult {
+  id                String        @id @default(uuid())
+  
+  clientId          String
+  client            ClientProfile @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  staffId           String
+  staff             StaffProfile  @relation(fields: [staffId], references: [id])
+  
+  // Test Data (structured JSON)
+  vitalSigns        Json?         // BP, HR, temp, height, weight, BMI
+  bloodWork         Json?         // CBC, lipid panel, glucose, etc.
+  urinalysis        Json?         // Color, pH, protein, glucose, etc.
+  imaging           Json?         // X-ray, ultrasound findings
+  packageTests      Json?         // Package-specific tests
+  
+  // File attachments
+  attachments       Json?         // Array of file paths/URLs
+  
+  // Metadata
+  testDate          DateTime      @default(now())
+  isAbnormal        Boolean       @default(false)
+  
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  deletedAt         DateTime?
+  
+  // Relationships
+  interpretation    Interpretation?
+  
+  @@index([clientId])
+  @@index([staffId])
+  @@index([testDate])
+}
+
+// ============================================
+// INTERPRETATIONS & RECOMMENDATIONS
+// ============================================
+
+enum InterpretationStatus {
+  DRAFT
+  FINALIZED
+}
+
+enum PriorityLevel {
+  ROUTINE
+  MODERATE
+  URGENT
+  CRITICAL
+}
+
+model Interpretation {
+  id                String                @id @default(uuid())
+  
+  testResultId      String                @unique
+  testResult        TestResult            @relation(fields: [testResultId], references: [id], onDelete: Cascade)
+  
+  staffId           String
+  staff             StaffProfile          @relation(fields: [staffId], references: [id])
+  
+  // Interpretation sections
+  abnormalityAnalysis String?             @db.Text
+  riskAssessment      String?             @db.Text
+  
+  // Recommendations (structured)
+  lifestyleRecommendations  String?       @db.Text
+  dietRecommendations       String?       @db.Text
+  exerciseRecommendations   String?       @db.Text
+  followUpInstructions      String?       @db.Text
+  referrals                 String?       @db.Text
+  medications               String?       @db.Text
+  nextScreeningDate         DateTime?
+  
+  // Patient-friendly explanation
+  patientExplanation        String?       @db.Text
+  
+  // Priority and status
+  priority          PriorityLevel         @default(ROUTINE)
+  status            InterpretationStatus  @default(DRAFT)
+  
+  // AI assistance tracking
+  aiAssisted        Boolean               @default(false)
+  aiPromptUsed      String?               @db.Text
+  
+  finalizedAt       DateTime?
+  
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  deletedAt         DateTime?
+  
+  @@index([staffId])
+  @@index([status])
+  @@index([priority])
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+enum NotificationType {
+  APPOINTMENT_REMINDER
+  RESULTS_READY
+  INTERPRETATION_COMPLETE
+  SYSTEM_ALERT
+  GENERAL
+}
+
+model Notification {
+  id                String             @id @default(uuid())
+  
+  userId            String
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  type              NotificationType
+  title             String
+  message           String             @db.Text
+  
+  isRead            Boolean            @default(false)
+  readAt            DateTime?
+  
+  // Optional link/action
+  actionUrl         String?
+  
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// ============================================
+// SYSTEM SETTINGS
+// ============================================
+
+model SystemSettings {
+  id                String   @id @default(uuid())
+  key               String   @unique
+  value             String   @db.Text
+  category          String   // business_hours, facility_info, legal, ai_config
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  @@index([category])
+}
